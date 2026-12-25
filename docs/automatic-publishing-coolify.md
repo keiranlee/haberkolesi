@@ -69,6 +69,33 @@ Yeni adresler:
 - Yönetici sonradan metni düzenlerse tekrar aktarım değişikliği ezmez.
   Yönetici yazıyı yayından kaldırırsa entegrasyon 409 döndürür, tekrar yayınlamaz.
 
+## Blog kartları ve sosyal görsel (v2)
+
+Önce Devosuit blog alanlarının veritabanı geçişini ve API güncellemesini,
+ardından haber servisini yayınlayın. Haber tarafında yeni tablo, servis anahtarı
+veya ek AI isteği gerekmez.
+
+- Taslak, Türkçe ve İngilizce kısa açıklamalarla birlikte mevcut JSON alanında
+  `blog_meta` verisini saklar. Üç ayrı olgu varsa gelişme, etki ve sınır ya da
+  önemli ayrıntı özetlenir. Teknik sonuçların sayı, birim ve test koşulları
+  birlikte verilir. Desteklenmeyen bölümler boş kalır. Panel bu bilgileri
+  taslak ve onaylı yazıda gösterir.
+- Kategori ve kaynak, toplanan haber kaydından alınır. Etiketler iki dilde
+  ortaktır. Özetler, ölçümler ve etiketler yazının gövdesine tekrar eklenmez.
+  Karşılaştırmalar uygun olduğunda Markdown tablosu olarak gövdede yer alır.
+- İlk GET isteğinin 404 yanıtında `X-Devosuit-News-Version: 2` varsa PUT
+  isteğindeki `payload` alanı kategori, etiketler, kaynak, iki dilde kısa
+  açıklamalar, öne çıkan bilgiler ve ölçümleri de taşır. `image` blog kapağı,
+  `socialImage` 1200×630 Türkçe JPEG kartıdır. Yanıtta `socialImageUrl`
+  dönünce Threads bu adresi kullanır. X yerel sosyal kartı yükler.
+- Eski API yalnız temel alanları ve kapağı alır. Threads, sosyal görsel adresi
+  yoksa kapak adresini kullanır. Daha önce kuyruğa alınan haberler kayıtlı
+  dosyalarıyla devam eder. Yayımlanmış yazılar yeniden gönderilmez.
+- Kart, mevcut kapağın kopyası üzerine yerel olarak çizilir. Gemini'nin
+  önceden yazı eklediği kartların zemini bulanıklaştırılır. Devosuit logosu
+  sitenin `DevosuitNewLight.svg` dosyasından alınmıştır. Liberation Sans Bold
+  yazı tipinin SIL OFL lisansı `assets/LICENSE_LIBERATION` dosyasındadır.
+
 ## 2. Haber Kölesi
 
 Coolify environment variables:

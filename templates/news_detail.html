@@ -113,6 +113,19 @@
     {{ flash.message }}
   </div>
   {% endif %}
+  {% if record.platform_texts and record.platform_texts.get('blog_meta') %}
+  {% set meta = record.platform_texts.blog_meta %}
+  <details class="action-helper">
+    <summary>Blog kartları ve etiketler</summary>
+    {% if meta.tags %}<p>{{ meta.tags | join(' · ') }}</p>{% endif %}
+    {% for lang, highlights, metrics in [('tr', meta.highlights, meta.metrics), ('en', meta.highlights_en, meta.metrics_en)] %}
+    <section lang="{{ lang }}">
+      {% if highlights %}<ul>{% for item in highlights %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+      {% for metric in metrics %}<p><strong>{{ metric.label }} · {{ metric.value }}</strong> — {{ metric.context }}</p>{% endfor %}
+    </section>
+    {% endfor %}
+  </details>
+  {% endif %}
   {% if record.state.value == "drafted" and record.draft_text %}
   <div class="composer-workspace" aria-label="Haber işlem adımları">
     <form action="/news/{{ record.id }}/approve" method="post" class="composer-form">

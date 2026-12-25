@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from domain import Category, NewsRecord, RawNews
 from rate_limiter import AsyncRequestGate
+from platform_copy import BlogMeta, content_pack, validate_platform_texts
 
 
 class InvalidGeminiResponse(ValueError):
@@ -44,6 +45,7 @@ class ContentType(str, Enum):
 
 
 class RegeneratedContentResult(BaseModel):
+    blog_meta: Optional[BlogMeta] = None
     text: str = Field(min_length=1)
     threads_text: str = Field(min_length=1, max_length=500)
     instagram_text: str = Field(min_length=1, max_length=1800)
@@ -76,6 +78,7 @@ class CandidateScore(BaseModel):
 
 
 class EditorialBatchResult(BaseModel):
+    blog_meta: Optional[BlogMeta] = None
     evaluations: List[CandidateScore] = Field(min_length=1, max_length=3)
     selected_news_id: Optional[int] = None
     text: Optional[str] = None
@@ -298,6 +301,7 @@ class GeminiService:
                 instagram_text=result.instagram_text,
                 x_followups=result.x_followups,
                 threads_followups=result.threads_followups,
+                blog_meta=result.blog_meta,
                 blog_title=result.blog_title,
                 blog_description=result.blog_description,
                 blog_text=result.blog_text,
@@ -445,7 +449,6 @@ class GeminiService:
                 value = re.sub(r"(^|\n\s*\n)(?:İlk|İkinci|Üçüncü|Son) paragrafta(?: ise)?[, :]?\s+", r"\1", value)
                 value = "\n\n".join(p[:1].upper() + p[1:] for p in value.split("\n\n"))
                 setattr(result, field, value)
-        from platform_copy import validate_platform_texts, content_pack
         if not all((result.blog_title, result.blog_description, result.blog_text)):
             raise InvalidGeminiResponse("Selected candidate is missing blog content")
         if not all((result.blog_title_en, result.blog_description_en, result.blog_text_en)):
@@ -464,7 +467,7 @@ class GeminiService:
                 raise UnsafeDraftError("Draft must use Turkish characters")
             if any(number not in source_numbers for number in self._numeric_tokens(copy)):
                 raise UnsafeDraftError("Platform copy contains a number absent from source")
-        blog_values = []
+        blog_values = list(result.blog_meta.texts()) if result.blog_meta else []
         for suffix in ("", "_en"):
             blog_body = re.sub(r"(?m)^#{1,6}\s+", "", getattr(result, "blog_text" + suffix))
             blog_body = re.sub(r"(?m)^\d+[.)]\s+", "", blog_body)
@@ -593,7 +596,7 @@ Boş satırla ayrılmış kısa paragraflarda olay, mekanizma ve çıkarımı an
 Sonda en fazla üç dar, ilgili etiket olabilir. Hashtag zorunlu değil.
 
 blog_title: Web sitesi için açık, özgün ve aranan konuyu adlandıran bir başlık.
-En fazla 160 karakter, mümkünse 50–80 karakter. Tıklama tuzağı kullanma.
+Tek bir somut gelişmeyi doğal bir cümleyle anlat. 45–75 karakter hedefle, en fazla 160 karakter. Tıklama tuzağı kullanma.
 blog_description: Arama sonuçları için 140–165 karakter hedefleyen, en fazla
 170 karakterlik özgün açıklama; yazıdaki somut bilgi değerini özetlesin.
 blog_text: Web sitesinde yayımlanabilecek ayrıntılı Markdown yazısı.
@@ -604,7 +607,11 @@ bu birkaç maddeye DARALTMA. Tam kaynak metindeki diğer doğrulanabilir bilgile
 de blogda kullan; used_facts alanına bunlar arasından onaylı olanları ekle.
 Yazmadan önce kaynakta bulunan somut bilgi başlıklarını kapsadığını kontrol et.
 Kaynak yeterliyken aynı birkaç olguyu döndürüp 300 kelimelik metinle yetinme.
-Girişte gelişmeyi ve önemini açıkla. Sonra ## alt başlıklarla:
+Girişte önce gelişmeyi ve önemini bir veya iki cümlede anlat.
+Her paragrafta tek bir fikir işle. Paragrafları 2–3 kısa cümleyle sınırla ve
+aralarına boş satır koy. Her iki dilde de ## ile habere özgü, kısa ve doğal
+ara başlıklar yaz. Aşağıdaki soruları başlık olarak kopyalama. Her bölüm,
+okurun cevabını merak edeceği şu konulardan birini ele alsın:
 - Ne oldu ve önceki durumdaki hangi sorunu ele alıyor?
 - Nasıl çalışıyor? Terimleri ve süreci okurun anlayacağı şekilde açıkla.
 - Somut sonuçlar ne, hangi test/model/koşul bağlamında elde edildi?
@@ -623,7 +630,7 @@ Eksik bilgi için genel araştırma yapmış gibi 'açıklanmadı' deme;
 gerekliyse 'Eldeki bilgiler bu ayrıntıyı netleştirmiyor' diyerek sınırı belirt.
 
 İNGİLİZCE BLOG — Aynı yazının İngilizce sürümünü de mutlaka üret:
-blog_title_en: Aynı haber için doğal İngilizce başlık, en fazla 160 karakter.
+blog_title_en: Aynı haber için kısa ve doğal İngilizce başlık, 45–75 karakter hedefle, en fazla 160 karakter.
 blog_description_en: İngilizce arama açıklaması, 140–165 karakter hedefle,
 en fazla 170 karakter. Türkçe açıklamayı kelimesi kelimesine çevirme.
 blog_text_en: blog_text ile aynı olguları, ölçüm koşullarını, sınırlamaları
@@ -636,6 +643,29 @@ Türkçe kalır; yalnız _en alanları İngilizce yazılır.
 'According to the article', 'the source says' gibi özetçi kaynak dili,
 kaynak linki, çevirmen notu veya HTML ekleme. Sayıların anlamını ve birimlerini
 iki dilde tutarlı tut. İngilizce yazının H1 başlığını gövdeye tekrarlama.
+
+Karşılaştırılabilir en az iki test, sürüm veya model varsa farkları
+iki dilde de kısa bir Markdown tablosuyla göster. Bir başlık satırı ve hemen
+altında | --- | --- | biçiminde bir ayırıcı kullan. Tablo öncesine ve sonrasına
+boş satır koy. Ölçü birimlerini, test koşullarını ve karşılaştırma temelini
+koru. Koşullar eşdeğer değilse sonuçları yarıştırma. Diğer haberlerde tablo
+kullanma. Önemli bir terimi ilk kullanımda **kalın** vurgulayabilirsin.
+
+blog_meta: Seçilen haber için aşağıdaki alanları tek nesnede ver. Yalnız
+haberdeki doğrulanabilir bilgileri kullan. HTML, Markdown ve URL ekleme.
+- tags: İki dilde de kullanılabilen 2–5 kısa, ayırt edici ürün, teknoloji,
+  proje veya kurum adı. Özel adları koru, # ekleme. Uygun etiket yoksa [].
+- highlights ve highlights_en: Türkçe ve İngilizce aynı sırada üç farklı
+  kısa cümle yaz. İlk madde gelişme veya sonuç, ikincisi kimleri nasıl
+  etkilediği, üçüncüsü bilinen bir sınır, koşul ya da önemli ayrıntı olsun.
+  Her biri en fazla 140 karakter olsun. Bu maddeleri yazıda ayrıca listeleme.
+  Üç ayrı olgu desteklenmiyorsa iki alanı da [] bırak.
+- metrics ve metrics_en: Yalnız teknik deney veya performans ölçümü olan
+  haberlerde aynı sırada en fazla üç sonuç. Her birinde label kısa ölçüm adı,
+  value sayı ve birim, context ise testin koşulları, model, veri kümesi veya
+  karşılaştırma temeli olsun. İki dilde aynı değer ve birimleri koru.
+  Model adını, tarihi veya sürüm numarasını ölçüm sayma. Koşulu bilinmeyen
+  sonuçları kullanma. Uygun ölçüm yoksa iki alanı da [] bırak.
 
 image_title: Haberin ana konusunu anlatan kısa Türkçe ifade.
 image_fact: Onaylı key_facts içinden birebir alınmış tek somut bilgi.

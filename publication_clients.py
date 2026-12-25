@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -46,11 +47,19 @@ class BlogClient:
             # Recover a committed blog after a lost response, even if the image file is gone.
             response = await self.http.get(f'{self.api_url}/integrations/news/{key}', headers=headers)
             if response.status_code == 404:
-                image = jpeg_image(payload['image_path'])
+                files = {'image': ('news.jpg', jpeg_image(payload['image_path']), 'image/jpeg')}
+                article = payload['blog']
+                if response.headers.get('X-Devosuit-News-Version') == '2':
+                    if payload.get('social_image_path'):
+                        card = Path(payload['social_image_path']).read_bytes()
+                        files['socialImage'] = ('social.jpg', card, 'image/jpeg')
+                else:
+                    # A v1 deployment only accepts the original fields and one image.
+                    legacy = ('titleTr', 'titleEn', 'slug', 'contentTr', 'contentEn')
+                    article = {key: article[key] for key in legacy if key in article}
                 response = await self.http.put(
                     f'{self.api_url}/integrations/news/{key}', headers=headers,
-                    data={'payload': json.dumps(payload['blog'], ensure_ascii=False)},
-                    files={'image': ('news.jpg', image, 'image/jpeg')},
+                    data={'payload': json.dumps(article, ensure_ascii=False)}, files=files,
                 )
             if response.status_code not in (200, 201):
                 raise PublishFailure(f'Blog API HTTP {response.status_code}',
@@ -61,7 +70,10 @@ class BlogClient:
             url = public_url(data['url'])
             if not url.startswith(self.site_url + '/blog/'):
                 raise PublishFailure('Blog adresi yapılandırılmış siteyle eşleşmiyor', permanent=True)
-            return {'id': data['id'], 'url': url, 'image_url': public_url(data['imageUrl'])}
+            result = {'id': data['id'], 'url': url, 'image_url': public_url(data['imageUrl'])}
+            if data.get('socialImageUrl'):
+                result['social_image_url'] = public_url(data['socialImageUrl'])
+            return result
         except (httpx.HTTPError, ValueError, KeyError):
             raise PublishFailure('Blog bağlantısı veya yanıtı doğrulanamadı') from None
         except (OSError, Image.DecompressionBombError):
@@ -74,9 +86,12 @@ class BlogClient:
             if (response.status_code != 200 or response.url.path != urlsplit(blog['url']).path or
                     'og:title' not in response.text or 'og:image' not in response.text):
                 raise PublishFailure('Blog sayfası/önizlemesi henüz hazır değil')
-            image = await self.http.get(blog['image_url'], headers={'Range': 'bytes=0-31'}, follow_redirects=True)
-            if image.status_code not in (200, 206) or not image.headers.get('content-type', '').startswith('image/'):
-                raise PublishFailure('Blog görseli dışarıdan erişilebilir değil')
+            for image_url in dict.fromkeys((blog['image_url'], blog.get('social_image_url'))):
+                if not image_url:
+                    continue
+                image = await self.http.get(image_url, headers={'Range': 'bytes=0-31'}, follow_redirects=True)
+                if image.status_code not in (200, 206) or not image.headers.get('content-type', '').startswith('image/'):
+                    raise PublishFailure('Blog veya sosyal kart görseli dışarıdan erişilebilir değil')
         except httpx.HTTPError:
             raise PublishFailure('Blog veya görsel erişimi doğrulanamadı') from None
 

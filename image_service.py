@@ -28,7 +28,7 @@ CATEGORY_COLORS = {
 
 CATEGORY_TITLES = {
     Category.GIRISIM: "GİRİŞİM",
-    Category.AI: "YAPAY ZEKA",
+    Category.AI: "YAPAY ZEKÂ",
     Category.TEKNOLOJI: "TEKNOLOJİ",
     Category.YAZILIM: "YAZILIM",
 }
@@ -48,7 +48,7 @@ def _get_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
                 return ImageFont.truetype(candidate, size)
             except Exception:
                 continue
-    return ImageFont.load_default()
+    return ImageFont.truetype(str(Path(__file__).resolve().parent / "assets" / "LiberationSans-Bold.ttf"), size)
 
 
 def _wrap_text(text: str, font: ImageFont.ImageFont, max_width: int, draw: ImageDraw.ImageDraw) -> list[str]:

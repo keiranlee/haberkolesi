@@ -479,6 +479,8 @@ def create_app(
             if threads_text is not None or instagram_text is not None:
                 platform_texts = {"x": edited_text, "threads": threads_text, "instagram": instagram_text}
                 existing = (await repository.get_news(news_id)).platform_texts or {}
+                if existing.get("blog_meta"):
+                    platform_texts["blog_meta"] = existing["blog_meta"]
                 for name, value in (("blog_title", blog_title), ("blog_description", blog_description), ("blog_text", blog_text), ("blog_title_en", blog_title_en), ("blog_description_en", blog_description_en), ("blog_text_en", blog_text_en), ("x_followups", x_followups), ("threads_followups", threads_followups)):
                     if value is not None:
                         platform_texts[name] = value

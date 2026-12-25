@@ -6,11 +6,14 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 import markdown
 
 from domain import NewsState
+from platform_copy import BlogMeta
+from social_card import social_card
 from publication_clients import PublishFailure, jpeg_image
 from x_publisher import XAuthError, XRateLimitedError
 
@@ -48,6 +51,35 @@ def social_text(summary, url, platform):
             clipped = clipped.rsplit(' ', 1)[0]
         summary = clipped.rstrip() + '…'
     return f'{summary}\n\n{url}'
+
+
+def article_fields(record, texts):
+    """Metadata comes from the chosen article and validated bilingual draft."""
+    result = {'category': (record.ai_category or record.raw.source_category).value}
+    for suffix, lang in (('', 'Tr'), ('_en', 'En')):
+        if texts.get('blog_description' + suffix):
+            result['desc' + lang] = texts['blog_description' + suffix]
+    if texts.get('blog_meta'):
+        meta = BlogMeta.model_validate(texts['blog_meta'])
+        result.update(tags=meta.tags, highlightsTr=meta.highlights, highlightsEn=meta.highlights_en,
+                      metricsTr=[item.model_dump() for item in meta.metrics],
+                      metricsEn=[item.model_dump() for item in meta.metrics_en])
+
+    # Use the actual RSS destination, never a URL written by the model.
+    url = record.normalized_url
+    try:
+        parts = urlsplit(url)
+        private_params = {'token', 'access_token', 'api_key', 'apikey', 'signature', 'x-amz-signature'}
+        if (parts.scheme in ('http', 'https') and parts.hostname and parts.username is None
+                and parts.port != 0 and not any(k.lower() in private_params for k, _ in parse_qsl(parts.query))
+                and len(url) <= 2048 and not re.search(r'[\s\\<>]', url)):
+            name = ' '.join(record.raw.source.split())
+            if not name or len(name) > 160 or re.search(r'[<>]|://', name):
+                name = parts.hostname
+            result.update(sourceUrl=url, sourceName=name[:160])
+    except ValueError:
+        pass  # A bad feed URL should not prevent publishing a valid story.
+    return result
 
 
 class PublicationService:
@@ -105,14 +137,19 @@ class PublicationService:
         directory.mkdir(parents=True, exist_ok=True)
         image_path = directory / f'{key}.jpg'
         image_path.write_bytes(await asyncio.to_thread(jpeg_image, record.image_path))
+        social_path = directory / f'{key}-social.jpg'
+        await asyncio.to_thread(social_card, record.image_path, social_path, texts['blog_title'],
+                                record.ai_category or record.raw.source_category)
         title = unicodedata.normalize('NFKD', texts['blog_title'].replace('ı', 'i')).encode('ascii', 'ignore').decode().lower()
         slug = re.sub(r'[^a-z0-9]+', '-', title).strip('-')[:65].strip('-') or 'haber'
         payload = {'key': key, 'automatic': automatic, 'image_path': str(image_path),
+                   'social_image_path': str(social_path),
                    'x': texts['x'], 'threads': texts['threads'],
                    'channels': {'x': self.settings.x_enabled and (not automatic or self.settings.x_auto_publish),
                                 'threads': self.settings.threads_enabled},
                    'existing_x': record.external_post_id or (record.x_thread_post_ids or [None])[0],
-                   'blog': {'titleTr': texts['blog_title'], 'titleEn': texts['blog_title_en'],
+                   'blog': {**article_fields(record, texts),
+                            'titleTr': texts['blog_title'], 'titleEn': texts['blog_title_en'],
                             'slug': f'{slug}-{key[:12]}',
                             'contentTr': markdown.markdown(texts['blog_text'], extensions=['extra']),
                             'contentEn': markdown.markdown(texts['blog_text_en'], extensions=['extra'])}}
@@ -217,7 +254,8 @@ class PublicationService:
         if channel == 'x':
             if self.x_client is None:
                 raise PublishFailure('X bağlantısı yapılandırılmadı', permanent=True)
-            if not Path(payload['image_path']).is_file():
+            image_path = payload.get('social_image_path') or payload['image_path']
+            if not Path(image_path).is_file():
                 raise PublishFailure('X görseli bulunamadı; /app/data kalıcı diski kontrol edin', permanent=True)
             today = datetime.now(ISTANBUL).replace(hour=0, minute=0, second=0, microsecond=0)
             if await self.repository.count_x_published_since(today) >= self.settings.x_daily_limit:
@@ -225,7 +263,7 @@ class PublicationService:
             stage['state'] = 'sending'
             await self.store.save(job)
             try:
-                post_id = await self.x_client.post(text, payload['image_path'])
+                post_id = await self.x_client.post(text, image_path)
             except XRateLimitedError:
                 raise PublishFailure('X istek sınırı; daha sonra yeniden denenecek') from None
             except XAuthError:
@@ -239,7 +277,8 @@ class PublicationService:
             if self.threads is None:
                 raise PublishFailure('Threads bağlantısı yapılandırılmadı', permanent=True)
             if not stage.get('container_id'):
-                stage['container_id'] = await self.threads.create(text, blog['image_url'])
+                image_url = blog.get('social_image_url') or blog['image_url']
+                stage['container_id'] = await self.threads.create(text, image_url)
                 await self.store.save(job)
             status = await self.threads.status(stage['container_id'])
             if status == 'PUBLISHED':
