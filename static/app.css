@@ -681,6 +681,7 @@ button, input, select, textarea {
 /* ─────────────────────────────────────────────────────────────
    COLLECTION STATUS BANNER
    ───────────────────────────────────────────────────────────── */
+.run-alert,
 .collection-status {
   display: flex;
   align-items: center;
@@ -689,6 +690,18 @@ button, input, select, textarea {
   border-radius: var(--radius-inner);
   border: 1px solid var(--border);
   background: var(--bg-card);
+}
+
+#run-notices { display: grid; gap: 12px; }
+#run-notices:not(:has(section)) { display: none; }
+.status-failed { border-color: rgba(248, 113, 113, .4); align-items: flex-start; }
+.status-failed .status-symbol { background: var(--danger-wash); color: var(--danger); }
+.status-failed p, .channel-error {
+  display: block;
+  color: var(--danger);
+  line-height: 1.55;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
 }
 
 .status-running {

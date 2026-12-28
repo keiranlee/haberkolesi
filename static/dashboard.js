@@ -22,6 +22,15 @@
     const parser = new DOMParser();
     const newDoc = parser.parseFromString(newHtml, 'text/html');
 
+    // Refresh scheduled and test failures without replacing focused retry forms.
+    for (const id of ['run-notices', 'daily-slots']) {
+      const current = document.getElementById(id);
+      const next = newDoc.getElementById(id);
+      if (current && next && current.innerHTML !== next.innerHTML) {
+        current.replaceChildren(...next.childNodes);
+      }
+    }
+
     // 1. Update collection status banner
     const currentStatus = document.querySelector('.collection-status');
     const newStatus = newDoc.querySelector('.collection-status');

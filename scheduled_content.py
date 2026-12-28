@@ -15,11 +15,13 @@ from gemini_service import (
     ScoreResult,
     UnsafeDraftError,
 )
+from openai_service import OpenAIRequestError
 from schedule import PublishingSlot
 from platform_copy import content_pack
 
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
+logger = logging.getLogger("haberkolesi.scheduled_content")
 
 
 def select_slot_candidates(
@@ -106,11 +108,14 @@ class ScheduledContentRunner:
 
         batch_id = await self.repository.create_batch()
         collection = None
+        candidates = []
+        phase = "Sağlayıcı seçimi"
         try:
             text_service, image_service = self.gemini, self.image_service
             if self.ai_providers is not None:
                 provider = await self.ai_providers.snapshot()
                 text_service, image_service = provider.text, provider.images
+            phase = "Kaynak taraması"
             collection = await self.collector.collect(slot.category)
             raw_candidates = select_slot_candidates(
                 collection.items,
@@ -119,7 +124,6 @@ class ScheduledContentRunner:
                 max_age=self.max_age,
                 limit=max(self.candidate_limit, len(collection.items)),
             )
-            candidates = []
             for raw in raw_candidates:
                 record = await self.repository.insert_news(batch_id, raw)
                 if record.state is NewsState.COLLECTED:
@@ -137,7 +141,9 @@ class ScheduledContentRunner:
                 run.state = ContentRunState.SKIPPED
                 return run
 
+            phase = "Haber seçimi ve metin üretimi"
             editorial = await self._evaluate_with_retry(candidates, text_service)
+            phase = "İçerik kaydı"
             for evaluation in editorial.evaluations:
                 await self.repository.save_score(
                     evaluation.news_id,
@@ -191,6 +197,7 @@ class ScheduledContentRunner:
                 platform_texts=content_pack(editorial),
             )
             run.selected_news_id = winner.id
+            phase = "Görsel üretimi"
             image_path = await asyncio.to_thread(
                 image_service.generate_card,
                 winner.id,
@@ -200,6 +207,7 @@ class ScheduledContentRunner:
                 winner.raw.published_at,
                 editorial.image_fact,
             )
+            phase = "Görsel kaydı"
             await self.repository.save_image(winner.id, str(image_path))
             await self.repository.finish_batch(
                 batch_id,
@@ -212,13 +220,23 @@ class ScheduledContentRunner:
         except Exception as exc:
             await self.repository.finish_batch(
                 batch_id,
-                found_count=0,
-                error_count=len(collection.errors) if collection is not None else 1,
+                found_count=len(candidates),
+                error_count=len(collection.errors) if collection is not None else 0,
                 failed=True,
             )
-            await self.repository.fail_content_run(run.id, str(exc))
+            # Avoid exposing URLs, API keys, response bodies or model output in the panel.
+            if isinstance(exc, OpenAIRequestError):
+                reason = str(exc)
+            elif isinstance(exc, (InvalidGeminiResponse, UnsafeDraftError)):
+                reason = "İçerik doğrulama kontrolünü geçemedi."
+            elif isinstance(exc, TimeoutError):
+                reason = "İstek zaman aşımına uğradı."
+            else:
+                reason = f"İşlem tamamlanamadı ({type(exc).__name__})."
+            run.error = f"{phase} · {reason}"
+            logger.error("İçerik çalışması #%s, %s: %s", run.id, slot.category.value, run.error)
+            await self.repository.fail_content_run(run.id, run.error)
             run.state = ContentRunState.FAILED
-            run.error = str(exc)
             return run
 
     async def _evaluate_with_retry(
@@ -239,7 +257,7 @@ class ScheduledContentRunner:
     def _is_retryable(error: Exception) -> bool:
         status_code = getattr(error, "status_code", None) or getattr(error, "code", None)
         return (
-            status_code == 429
+            (status_code == 429 and not getattr(error, "quota_exhausted", False))
             or isinstance(error, (InvalidGeminiResponse, UnsafeDraftError))
         )
 

@@ -4,6 +4,11 @@
 {% if publication_available %}
 <section class="surface-card section-block">
   <h2>Blog ve sosyal yayın</h2>
+  {% if publication_job %}
+  {% for channel, stage in publication_job.progress.items() if stage.error %}
+  <p role="alert" class="channel-error">{{ channel|upper }} · {{ stage.error }}</p>
+  {% endfor %}
+  {% endif %}
   {% if publication_job and publication_job.payload.blog %}
   <p>Bu haberin yayın paketi kaydedildi. <a href="/">Ana panelden kanal durumlarını izleyin.</a> Yeniden deneme aynı paketi kullanır.</p>
   {% elif record.state.value == 'approved' %}
@@ -101,8 +106,8 @@
     <div class="publish-state">
       {% if record.x_published_at %}
       <span class="status-dot"></span>X'te paylaşıldı
-      {% elif x_enabled and not publication_available %}
-      <span class="status-dot"></span>X yayını hazır
+      {% elif x_enabled %}
+      <span class="status-dot"></span>{{ 'X bağlantısı yapılandırıldı' if publication_available else 'X yayını hazır' }}
       {% else %}
       <span class="status-dot is-muted"></span>X yayını kapalı
       {% endif %}

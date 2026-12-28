@@ -1,5 +1,18 @@
 {% extends "base.html" %}
 {% block content %}
+<div id="run-notices" aria-live="polite">
+  {% for label, run, message in run_notices %}
+  <section class="run-alert status-failed">
+    <div class="status-symbol" aria-hidden="true">!</div>
+    <div class="status-content">
+      <strong>{{ label }} · İçerik hazırlanamadı</strong>
+      <small>{{ run.scheduled_for|istanbul_datetime }} · {{ run.category.value }} · Çalışma #{{ run.id }}</small>
+      <p>{{ message }}</p>
+      {% if label == 'Planlı yayın' %}<small>Bu çalışma blog ve sosyal yayın kuyruğuna ulaşmadı.</small>{% endif %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
 {% if publication %}
 <section class="surface-card section-block" aria-labelledby="publication-title">
   <h2 id="publication-title">Otomatik yayın · {{ 'Açık' if publication.enabled else 'Kapalı' }}</h2>
@@ -21,7 +34,11 @@
   <h2 id="publication-jobs-title">Son yayınlar</h2>
   {% for job in publication.jobs %}
   <details style="padding:12px 0;border-bottom:1px solid var(--border)">
-    <summary>Haber #{{ job.news_id }} · {{ publication.labels.get(job.state, job.state) }} · {{ job.updated_at|istanbul_datetime }}</summary>
+    <summary>Haber #{{ job.news_id }} · {{ publication.labels.get(job.state, job.state) }} · {{ job.updated_at|istanbul_datetime }}
+      {% for channel, stage in job.progress.items() if stage.error %}
+      <span class="channel-error">{{ channel|upper }} · {{ stage.error }}</span>
+      {% endfor %}
+    </summary>
     <p><a href="/news/{{ job.news_id }}">Haberi incele</a> · {{ 'Otomatik' if job.payload.automatic else 'Manuel' }}</p>
     {% for channel, stage in job.progress.items() %}
     <div style="margin:12px 0">
@@ -98,8 +115,8 @@
     {% if latest_batch.state == "running" %}<span class="spinner"></span>{% elif latest_batch.state == "completed" %}✓{% else %}!{% endif %}
   </div>
   <div class="status-content">
-    <strong>{% if latest_batch.state == "running" %}Kaynaklar taranıyor{% elif latest_batch.state == "completed" %}Son tarama tamamlandı{% else %}Son taramada sorun oluştu{% endif %}</strong>
-    <small>{% if latest_batch.state == "running" %}Sonuçları görmek için durumu güvenli biçimde yenileyebilirsin.{% else %}{{ latest_batch.found_count }} aday bulundu · {{ latest_batch.error_count }} kaynak/çıkarma hatası{% endif %}</small>
+    <strong>{% if latest_batch.state == "running" %}Kaynaklar taranıyor{% elif latest_batch.state == "completed" %}Son tarama tamamlandı{% else %}Son işlem tamamlanamadı{% endif %}</strong>
+    <small>{% if latest_batch.state == "running" %}Sonuçları görmek için durumu güvenli biçimde yenileyebilirsin.{% else %}{% if latest_batch.state != 'failed' or latest_batch.found_count %}{{ latest_batch.found_count }} aday bulundu · {% endif %}{{ latest_batch.error_count }} kaynak/çıkarma hatası{% endif %}</small>
   </div>
   {% if latest_batch.state == "running" %}<a class="refresh-link" href="/">Durumu yenile</a>{% else %}<span class="batch-id">Batch #{{ latest_batch.id }}</span>{% endif %}
 </section>
@@ -157,10 +174,10 @@
         <span class="metric-tag">Durum</span>
       </div>
       <div class="metric-body">
-        <span class="metric-label">AI hataları</span>
+        <span class="metric-label">AI kuyruğu hataları</span>
         <strong class="metric-number">{{ stats.failed_jobs }}</strong>
         <div class="metric-footer">
-          <small>{% if stats.failed_jobs %}AI erişimini kontrol et{% else %}Sistem normal çalışıyor{% endif %}</small>
+          <small>Bugün ayrıca {{ failed_runs }} içerik hazırlama hatası</small>
         </div>
       </div>
     </article>
@@ -174,15 +191,16 @@
         <p class="eyebrow">Bugünün planı</p>
         <h2 id="schedule-title">Yayın akışı</h2>
       </div>
-      <span class="status-badge status-paused"><span></span>X kapalı</span>
+      {% set auto_x = publication and publication.enabled and publication.x_enabled %}
+      <span class="status-badge {{ 'status-live' if auto_x else 'status-paused' }}">Otomatik X {{ 'açık' if auto_x else 'kapalı' }}</span>
     </header>
     <p class="card-sub-desc">Günlük otomatik paylaşım saatleri ve odak kategorileri</p>
     
-    <ol class="schedule-timeline">
+    <ol class="schedule-timeline" id="daily-slots">
       {% if publishing_slots %}
         {% for slot in publishing_slots %}
         {% set slot_state = run_states.get((slot.hour, slot.category), 'pending') %}
-        <li class="slot-{{ slot_state }}"><time>{{ "%02d:00"|format(slot.hour) }}</time><span class="category-dot dot-{{ slot.category.value|lower }}"></span><strong>{% if slot.category.value == "Girisim" %}Girişim{% elif slot.category.value == "Yazilim" %}Yazılım{% else %}{{ slot.category.value }}{% endif %}</strong></li>
+        <li class="slot-{{ slot_state }}"><time>{{ "%02d:00"|format(slot.hour) }}</time><span class="category-dot dot-{{ slot.category.value|lower }}" title="{{ {'pending':'Bekliyor', 'failed':'Hazırlama hatası', 'ready':'İçerik hazır', 'running':'Çalışıyor', 'skipped':'Uygun haber bulunamadı'}.get(slot_state, slot_state) }}"></span><strong>{% if slot.category.value == "Girisim" %}Girişim{% elif slot.category.value == "Yazilim" %}Yazılım{% else %}{{ slot.category.value }}{% endif %}</strong></li>
         {% endfor %}
       {% else %}
         <li class="slot-pending"><time>10:00</time><span class="category-dot dot-startup"></span><strong>Girişim</strong></li>

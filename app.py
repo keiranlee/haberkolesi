@@ -1,7 +1,7 @@
 """FastAPI application factory for the Devosuit news review panel."""
 
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 import inspect
 import os
 from pathlib import Path
@@ -29,6 +29,19 @@ STATE_LABELS = {
     NewsState.FAILED: "Hata",
 }
 ISTANBUL_TIMEZONE = ZoneInfo("Europe/Istanbul")
+
+
+def content_error_message(error):
+    """Old rows can include unsanitized exceptions. Never echo arbitrary text."""
+    message = error or ""
+    if message.startswith("OpenAI HTTP 429:"):
+        return ("OpenAI HTTP 429 · Kota veya istek sınırı aşıldı. "
+                "Eski kayıtta ayrıntı yok. API bakiyesini ve kullanım sınırlarını kontrol edin.")
+    for phase in ("Sağlayıcı seçimi", "Kaynak taraması", "Haber seçimi ve metin üretimi",
+                  "İçerik kaydı", "Görsel üretimi", "Görsel kaydı"):
+        if message.startswith(phase + " · "):
+            return message
+    return "İçerik hazırlanamadı. Ayrıntılar için uygulama günlüklerini kontrol edin."
 
 
 def format_istanbul_datetime(value):
@@ -143,6 +156,15 @@ def create_app(
         active_jobs = await repository.active_jobs_by_news()
         today = datetime.now(ISTANBUL_TIMEZONE).date()
         content_runs = await repository.list_content_runs(today)
+        scheduled = [r for r in content_runs if not r.slot_key.startswith("test:")]
+        if not scheduled:
+            yesterday = await repository.list_content_runs(today - timedelta(days=1))
+            scheduled = [r for r in yesterday if not r.slot_key.startswith("test:")]
+        tests = [r for r in content_runs if r.slot_key.startswith("test:")]
+        run_notices = []
+        for label, runs in (("Planlı yayın", scheduled), ("Manuel test", tests)):
+            if runs and runs[-1].state.value == "failed":
+                run_notices.append((label, runs[-1], content_error_message(runs[-1].error)))
         next_publishing_slot = next_slot(datetime.now(ISTANBUL_TIMEZONE))
         run_states = {
             (run.scheduled_for.astimezone(ISTANBUL_TIMEZONE).hour, run.category): run.state.value
@@ -184,6 +206,8 @@ def create_app(
                 "next_publishing_slot": next_publishing_slot,
                 "current_istanbul_date": datetime.now(ISTANBUL_TIMEZONE).strftime('%d.%m.%Y'),
                 "run_states": run_states,
+                "run_notices": run_notices,
+                "failed_runs": sum(r.state.value == "failed" for r in content_runs),
                 "ready_records": ready_records,
                 "state_labels": STATE_LABELS,
                 "unsafe_password": settings.admin_password == "1234",
@@ -304,7 +328,8 @@ def create_app(
                 "record": record,
                 "state_labels": STATE_LABELS,
                 "unsafe_password": settings.admin_password == "1234",
-                "x_enabled": x_publisher is not None,
+                "x_enabled": (publication_service.x_client is not None
+                              if publication_service else x_publisher is not None),
                 "publication_available": publication_service is not None,
                 "publication_job": await publication_service.store.get(news_id) if publication_service else None,
                 "flash": request.session.pop("flash", None),

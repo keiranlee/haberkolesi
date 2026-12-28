@@ -17,20 +17,44 @@ API_ROOT = "https://api.openai.com/v1"
 
 
 class OpenAIRequestError(RuntimeError):
-    def __init__(self, status_code):
+    QUOTA = "insufficient_quota"
+    RATE = "rate_limit_exceeded"
+
+    def __init__(self, status_code, reason=None):
         self.status_code = status_code
+        self.quota_exhausted = status_code == 429 and reason == self.QUOTA
         detail = {
-            401: "API anahtarını kontrol edin",
-            403: "model erişimi veya kuruluş doğrulaması gerekli olabilir",
-            429: "kota veya istek sınırı aşıldı; API bakiyesini kontrol edin",
-        }.get(status_code, "istek başarısız; model ayarlarını ve servis durumunu kontrol edin")
-        # Do not store upstream response bodies or credentials in job errors.
+            401: "API anahtarını kontrol edin.",
+            403: "Model erişimini ve kuruluş doğrulamasını kontrol edin.",
+            429: "Kota veya istek sınırı aşıldı. API bakiyesini ve kullanım sınırlarını kontrol edin.",
+        }.get(status_code, "İstek başarısız. Model ayarlarını ve servis durumunu kontrol edin.")
+        if self.quota_exhausted:
+            detail = "API kotası yetersiz (insufficient_quota). API bakiyesini ve harcama limitini kontrol edin."
+        elif status_code == 429 and reason == self.RATE:
+            detail = "Geçici istek sınırı aşıldı (rate_limit_exceeded). Bir süre bekleyin."
         super().__init__(f"OpenAI HTTP {status_code}: {detail}")
+
+    @classmethod
+    def from_response(cls, response):
+        # The API can send the reason in type alone. Never persist the upstream message.
+        if response.status_code == 429:
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            error = body.get("error") if isinstance(body, dict) else None
+            if isinstance(error, dict):
+                codes = (error.get("code"), error.get("type"))
+                if cls.QUOTA in codes or "billing_hard_limit_reached" in codes:
+                    return cls(429, cls.QUOTA)
+                if cls.RATE in codes:
+                    return cls(429, cls.RATE)
+        return cls(response.status_code)
 
 
 def _payload(response):
     if response.is_error:
-        raise OpenAIRequestError(response.status_code)
+        raise OpenAIRequestError.from_response(response)
     try:
         result = response.json()
     except ValueError as exc:

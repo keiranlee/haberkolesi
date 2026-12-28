@@ -119,7 +119,7 @@ class AiWorker:
             status_code = getattr(exc, "status_code", None) or getattr(
                 exc, "code", None
             )
-            if status_code == 429 or (
+            if (status_code == 429 and not getattr(exc, "quota_exhausted", False)) or (
                 isinstance(status_code, int) and 500 <= status_code < 600
             ):
                 await self._retry_or_fail(job, exc)
